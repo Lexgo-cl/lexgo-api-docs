@@ -246,7 +246,7 @@ Use `documents[key][field]` where `key` can be a numeric index (0, 1, 2...) or c
 |-------|------|----------|-------------|
 | `documents[key][base64]` | string | Yes | Base64-encoded PDF content |
 | `documents[key][name]` | string | No | File name (defaults to random ID) |
-| `documents[key][type]` | string | No | Document type: `SIGNABLE` (default), `ATTACHMENT` |
+| `documents[key][type]` | string | No | Document type: `SIGNABLE` (default), `ATTACHMENT` or `ADDITIONAL` ([Additional Signature](#additional-signature-documents)). One envelope may mix types |
 | `documents[key][order]` | integer | No | Display order (defaults to key alphabetical order) |
 
 **Recipient Parameters:**
@@ -264,9 +264,41 @@ Use `recipients[key][field]` where `key` can be a numeric index or custom identi
 | `recipients[key][rep_id]` | string | No | Legal representative ID (company name) |
 | `recipients[key][rep_label]` | string | No | Label for rep_id field (defaults to "Rep.") |
 
+### Additional Signature documents
+
+`ADDITIONAL` (Additional Signature, *Firma adicional*) is for a PDF that already carries signatures, from Lexgo or
+any other tool, that more people need to sign. Lexgo sends it exactly as uploaded: no signature page, verification
+code (page id), flattening or sandbox watermark is added, whatever `settings.documents` says. Each new signature is
+added as an incremental revision, so the earlier signatures stay valid. The uploaded file is kept unchanged. Reading
+the envelope returns `file_type: "ADDITIONAL"` for the document before and after it is sent.
+
+Before the envelope can be sent, Lexgo checks that the PDF can take another signature. A document that cannot is
+listed in `errors` (status `ERROR`), names the document and the reason, and send answers HTTP 405 until it is
+replaced or its type changed. The reasons: the PDF has no signatures (send it as `SIGNABLE`); it is encrypted; its
+structure is damaged or keeps its DSS inline; it is certified (DocMDP); an existing signature locks later changes or the PDF has Reader usage
+rights; an existing signature does not cover a whole revision or no longer matches the content; or the PDF was
+modified after a signature. The same check runs again when the envelope is sent and when each signature is added. A
+signed result that does not keep the earlier PDF and add exactly one signature is never stored. When a FirmAki (FEA)
+result is refused, the document shows `blocked_reason`, and the signature stays pending. When a Lexgo signature of
+an ADDITIONAL document is refused, the envelope status becomes `ERROR` with that `error_reason`, and the document shows
+`blocked_reason`.
+
+A [presigned upload](uploads.md#presigned-uploads) takes the same `type` (`SIGNABLE` or `ADDITIONAL`). A SIGNATURE
+placement without coordinates or a token uses the default grid on the last existing page or pages.
+Lexgo rejects the envelope if the default placements do not fit.
+
+A PDF that already carries signatures and is sent as `SIGNABLE` (also by default) is never rebuilt, since that would
+break its signatures. It is listed in `errors` as needing `type: ADDITIONAL`, and a send stops with `error_reason`
+`additional_signature_blocked: already_signed`. Unsigned `SIGNABLE` documents and `ATTACHMENT` documents are
+unchanged.
+
+An update with `documents` replaces every document. Each entry must carry its PDF (`base64`). An entry without one,
+such as a type-only change, is refused with `422` and the stored documents are kept. To change a document's type,
+send it again with its PDF.
+
 ### Placement Parameters (Required)
 
-Placements associate each recipient with a document and action. At least one placement is required, every recipient must have one, and each original document must have one. Omitting the entire collection is a validation error. A SIGNATURE placement without coordinates/token uses an extra signature page; it does not remove the placement requirement.
+Placements associate each recipient with a document and action. At least one placement is required, every recipient must have one, and each original document must have one. Omitting the entire collection is a validation error. A SIGNATURE placement still needs a placement entry even without coordinates or a token. In that case, Lexgo uses the last existing page or pages of an `ADDITIONAL` document, or adds signature pages to a `SIGNABLE` document.
 
 Use `placements[index][field]` where `index` is a numeric index (0, 1, 2...).
 
@@ -282,7 +314,7 @@ Use `placements[index][field]` where `index` is a numeric index (0, 1, 2...).
 | `placements[index][token]` | string | No* | Token to position signature (alternative to coordinates) |
 
 !!! note "Positioning"
-    For SIGNATURE placements, coordinates (top/left/page) or a token position the signature. If neither is provided, signatures are added on extra pages. APPROVER and WITNESS placements must omit both coordinates and token. ATTACHMENT documents cannot have SIGNATURE placements. Do not mix placement types for the same document/recipient pair; at most one APPROVER or WITNESS is allowed for that pair.
+    For SIGNATURE placements, coordinates (top/left/page) or a token position the signature. If neither is provided, Lexgo uses the last existing page or pages of an `ADDITIONAL` document, or adds signature pages to a `SIGNABLE` document. APPROVER and WITNESS placements must omit both coordinates and token. ATTACHMENT documents cannot have SIGNATURE placements. Do not mix placement types for the same document/recipient pair; at most one APPROVER or WITNESS is allowed for that pair.
 
     If the document search for a placement's token does not finish, the placement gets `coordinates` `{"token_scan": "incomplete"}` and the envelope is returned with status `ERROR` and an error naming the placement. The envelope cannot be sent until a `PUT /v1/envelopes/:id` with `placements` searches the document again. A token that the search does not find keeps empty coordinates, as before.
 
